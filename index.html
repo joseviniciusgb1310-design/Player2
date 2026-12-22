@@ -1,0 +1,94 @@
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Meu Player</title>
+<link rel="manifest" href="manifest.json"><link rel="apple-touch-icon" href="icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Player">
+<style>
+:root{color-scheme:light dark;--bg:#eef1f6;--fg:#14213d;--mut:#5d6880;--line:#cfd5e2;--ac:#2f4bd8;--deck:#14213d;--on:#fff}
+@media(prefers-color-scheme:dark){:root{--bg:#0f172b;--fg:#e8ecf6;--mut:#9aa6c2;--line:#27324f;--ac:#8fa2ff;--deck:#1d2949}}
+*{box-sizing:border-box}body{margin:0;font:16px/1.35 "Avenir Next",system-ui,sans-serif;background:var(--bg);color:var(--fg);padding:env(safe-area-inset-top) 16px calc(230px + env(safe-area-inset-bottom))}
+header{display:flex;justify-content:space-between;align-items:center}h1{font-size:30px}
+button,.btn,input[type=search],select{font:inherit;color:inherit;background:none;border:1px solid var(--line);border-radius:10px;padding:9px 14px}
+.btn{background:var(--ac);color:var(--bg);border:0;font-weight:600}
+input[type=search]{width:100%}#tabs{display:flex;gap:8px;overflow-x:auto;padding:12px 0}
+#tabs button{white-space:nowrap}#tabs .sel,.tg.sel{background:var(--fg);color:var(--bg)}
+li{display:flex;align-items:center;border-bottom:1px solid var(--line)}ul{list-style:none;padding:0}
+li button{border:0;text-align:left}li .t{flex:1;min-width:0;padding:14px 0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+li.on .t{color:var(--ac);font-weight:700}li label{position:relative;padding:10px;font-size:22px}
+li select{position:absolute;inset:0;opacity:0;width:100%}
+#deck{position:fixed;left:0;right:0;bottom:0;background:var(--deck);color:var(--on);padding:16px 16px calc(12px + env(safe-area-inset-bottom))}
+#now{font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#seek{width:100%;accent-color:#8fa2ff}.row{display:flex;justify-content:space-between;align-items:center}
+#deck button{border-color:#ffffff40}#deck .tg.sel{background:#fff;color:#14213d}#play{width:96px;background:#fff;color:#14213d;font-weight:700}
+#time{font-size:13px;opacity:.75;text-align:right}
+</style></head><body>
+<header><h1>Meu Player</h1><label class="btn">Adicionar<input id="file" type="file" multiple accept="audio/*,.mp3,.m4a,.aac,.wav,.flac" hidden></label></header>
+<input id="q" type="search" placeholder="Buscar música">
+<div id="tabs"></div><p id="msg"></p><ul id="list"></ul>
+<div id="deck"><div id="now">Nada tocando</div><input id="seek" type="range" value="0" max="100" aria-label="Posição"><div id="time">0:00 / 0:00</div>
+<div class="row"><button class="tg" id="shuf">Aleatório</button><button id="prev" aria-label="Anterior">⏮︎</button><button id="play">Tocar</button><button id="next" aria-label="Próxima">⏭︎</button><button class="tg" id="rep">Repetir</button></div></div>
+<audio id="a"></audio>
+<script>
+const $=id=>document.getElementById(id),a=$('a');
+let db,songs=[],lists=[],tab=null,queue=[],cur=null,shuf=false,rep=false,url,cache=new Map();
+const req=r=>new Promise((ok,no)=>{r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});
+const st=(n,m='readonly')=>db.transaction(n,m).objectStore(n);
+async function init(){
+ const o=indexedDB.open('player',1);
+ o.onupgradeneeded=()=>{const d=o.result;d.createObjectStore('songs',{keyPath:'id',autoIncrement:true});d.createObjectStore('files');d.createObjectStore('lists',{keyPath:'id',autoIncrement:true})};
+ db=await req(o);navigator.storage?.persist?.();await load();
+}
+async function load(){songs=await req(st('songs').getAll());songs.sort((x,y)=>x.name.localeCompare(y.name,'pt'));lists=await req(st('lists').getAll());render()}
+const view=()=>{const l=lists.find(l=>l.id===tab),q=$('q').value.toLowerCase();return songs.filter(s=>(!l||l.songs.includes(s.id))&&s.name.toLowerCase().includes(q))};
+function el(tag,text,fn){const e=document.createElement(tag);e.textContent=text;if(fn)e.onclick=fn;return e}
+function render(){
+ const T=$('tabs');T.textContent='';
+ [{id:null,name:'Todas'},...lists].forEach(l=>{const b=el('button',l.name,()=>{tab=l.id;render()});if(l.id===tab)b.className='sel';T.append(b)});
+ T.append(el('button','Nova playlist',async()=>{const name=prompt('Nome da playlist');if(name){tab=await req(st('lists','readwrite').add({name,songs:[]}));load()}}));
+ if(tab!==null)T.append(el('button','Excluir playlist',async()=>{if(confirm('Excluir esta playlist?')){await req(st('lists','readwrite').delete(tab));tab=null;load()}}));
+ const U=$('list');U.textContent='';const v=view();
+ $('msg').textContent=v.length?'':songs.length?'Nenhuma música aqui. Na aba Todas, toque em ⋯ para incluir na playlist.':'Toque em Adicionar e escolha músicas no app Arquivos.';
+ v.forEach(s=>{const li=el('li','');if(s.id===cur)li.className='on';
+  const t=el('button',s.name,()=>{queue=view().map(x=>x.id);play(s.id)});t.className='t';
+  const lb=el('label','⋯'),m=document.createElement('select');m.setAttribute('aria-label','Opções');
+  m.add(new Option('Escolha…',''));lists.forEach(l=>{if(l.id!==tab)m.add(new Option('Adicionar a '+l.name,l.id))});
+  if(tab!==null)m.add(new Option('Tirar desta playlist','out'));m.add(new Option('Apagar do player','del'));
+  m.onchange=()=>action(s.id,m.value);lb.append(m);li.append(t,lb);U.append(li)});
+}
+async function action(id,v){
+ if(v==='del'){if(!confirm('Apagar do player?'))return load();await req(st('songs','readwrite').delete(id));await req(st('files','readwrite').delete(id));
+  for(const l of lists){l.songs=l.songs.filter(x=>x!==id);await req(st('lists','readwrite').put(l))}queue=queue.filter(x=>x!==id)}
+ else if(v){const l=lists.find(l=>l.id===(v==='out'?tab:+v));l.songs=l.songs.filter(x=>x!==id);if(v!=='out')l.songs.push(id);await req(st('lists','readwrite').put(l))}
+ load();
+}
+$('file').onchange=async e=>{
+ try{for(const f of e.target.files){$('msg').textContent='Salvando '+f.name;
+  const id=await req(st('songs','readwrite').add({name:f.name.replace(/\.[^.]+$/,'')}));await req(st('files','readwrite').put(f,id))}}
+ catch(x){alert('Não foi possível salvar. Verifique o espaço livre no iPhone.')}
+ e.target.value='';load();
+};
+const blob=async id=>cache.get(id)||await req(st('files').get(id));
+function after(d){if(!queue.length)return null;const i=queue.indexOf(cur);
+ if(shuf&&d>0){const o=queue.filter(x=>x!==cur);return o.length?o[Math.random()*o.length|0]:cur}
+ return queue[(i+d+queue.length)%queue.length]}
+let upcoming=null;
+async function prepare(){upcoming=after(1);cache=new Map();if(upcoming!==null)cache.set(upcoming,await req(st('files').get(upcoming)))}
+function start(id,b){cur=id;if(url)URL.revokeObjectURL(url);url=URL.createObjectURL(b);a.src=url;a.play().catch(()=>{});
+ const n=songs.find(s=>s.id===id)?.name||'';$('now').textContent=n;
+ if('mediaSession'in navigator)navigator.mediaSession.metadata=new MediaMetadata({title:n,artist:'Meu Player'});render();prepare()}
+async function play(id){if(id!=null)start(id,await blob(id))}
+function skip(d){const id=d>0&&upcoming!==null?upcoming:after(d);if(id===null)return;cache.has(id)?start(id,cache.get(id)):play(id)}
+$('play').onclick=()=>{if(cur===null){queue=view().map(x=>x.id);play(queue[0])}else a.paused?a.play():a.pause()};
+$('next').onclick=()=>skip(1);$('prev').onclick=()=>a.currentTime>3?a.currentTime=0:skip(-1);
+a.onended=()=>{if(rep){a.currentTime=0;a.play()}else skip(1)};
+a.onplay=()=>$('play').textContent='Pausar';a.onpause=()=>$('play').textContent='Tocar';
+const f=s=>isFinite(s)?Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0'):'0:00';
+a.ontimeupdate=()=>{$('seek').value=a.currentTime/a.duration*100||0;$('time').textContent=f(a.currentTime)+' / '+f(a.duration)};
+$('seek').oninput=e=>{if(a.duration)a.currentTime=e.target.value/100*a.duration};
+$('shuf').onclick=e=>{shuf=!shuf;e.target.classList.toggle('sel');prepare()};
+$('rep').onclick=e=>{rep=!rep;e.target.classList.toggle('sel')};
+$('q').oninput=render;
+if('mediaSession'in navigator){const h=(n,fn)=>navigator.mediaSession.setActionHandler(n,fn);h('play',()=>a.play());h('pause',()=>a.pause());h('nexttrack',()=>skip(1));h('previoustrack',()=>skip(-1))}
+if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js');
+init().catch(()=>$('msg').textContent='Não foi possível abrir o armazenamento. Saia da navegação privada e abra de novo.');
+</script></body></html>
